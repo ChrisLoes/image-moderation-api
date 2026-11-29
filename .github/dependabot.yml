@@ -32,6 +32,12 @@ updates:
     commit-message:
       prefix: "chore(docker):"
       include: "scope"
+    # Python 3.15 not yet: onnxruntime (NSFW detector) has no wheels for 3.15 in any version
+    # (PyPI 29.11.2026: cp311-cp314 only), so the Docker build fails (PR #90). Remove this block once
+    # https://pypi.org/project/onnxruntime/#files lists cp315 wheels.
+    ignore:
+      - dependency-name: "python"
+        versions: [">=3.15"]
     groups:
       docker:
         patterns: ["*"]
