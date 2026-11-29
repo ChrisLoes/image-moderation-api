@@ -9,10 +9,9 @@ on:
     branches:
       - main
       - master
-  schedule:
-    # Weekly (Monday 2 AM UTC) instead of daily: the code rarely changes between runs; push and PR
-    # runs cover changes, the weekly run catches drift in dependencies and base images.
-    - cron: '0 2 * * 1'
+  # No schedule: all dependencies are pinned, Dependabot PRs and pushes run these tests anyway.
+  # For a run without a change: Actions → "E2E Tests" → Run workflow.
+  workflow_dispatch:
 
 jobs:
   e2e-tests:

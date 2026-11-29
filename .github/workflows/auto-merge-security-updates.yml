@@ -1,87 +1,115 @@
-name: 🔐 Auto-Merge & Publish Security Updates
+name: 🔐 Dependabot Auto-Merge
+
+# Merges a Dependabot PR as soon as all test workflows are green for its current head,
+# otherwise tells the owner on the PR (one comment per head commit).
+#
+# Gate: "🧪 Unit Tests (Python)", "🔬 E2E Tests (API + Docker)" and
+# "✅ Docker Build & Security Scan" must all have succeeded for the PR's head SHA.
+# This workflow starts whenever one of them completes and acts only once all three are done.
+#
+# Why not `gh pr merge --auto`: the repository does not allow auto-merge, so the command
+# failed for every PR that was not mergeable at once (#95, #96 stayed open for weeks),
+# and the E2E tests were never part of the gate.
+#
+# GitHub Actions updates are not merged here: GITHUB_TOKEN may not change workflow files.
+# A merge with GITHUB_TOKEN does not trigger the push workflow, so the Docker image is
+# published by starting docker-build-push.yml explicitly (workflow_dispatch is allowed).
 
 on:
-  pull_request:
-    paths:
-      - requirements.txt
-      - Dockerfile
-      - .github/workflows/**
+  workflow_run:
+    workflows:
+      - "🧪 Unit Tests (Python)"
+      - "🔬 E2E Tests (API + Docker)"
+      - "✅ Docker Build & Security Scan"
+    types: [completed]
 
 permissions:
-  pull-requests: write
   contents: write
-  checks: read
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: dependabot-merge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
 
 jobs:
-  test:
-    name: Test Update
+  merge-or-notify:
+    name: Merge or notify
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
-
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
     steps:
-      - name: Checkout PR
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.head_ref }}
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-          cache: 'pip'
-
-      - name: Install system libraries for MediaPipe
-        run: sudo apt-get update && sudo apt-get install -y libegl1 libgles2
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install pytest pytest-cov pytest-asyncio pytest-timeout
-          pip install -r requirements.txt
-
-      # Must fail on errors: a green result here auto-merges the update
-      # (mediapipe 1.1.0 was merged although it broke the app)
-      - name: Run tests
-        run: |
-          pytest tests/test_api.py tests/test_detectors.py -v --tb=short
-
-      - name: Build Docker image
-        run: |
-          docker build -t test-image:latest .
-
-  auto-merge:
-    name: Auto-Merge Security Updates
-    needs: test
-    runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]' && needs.test.result == 'success'
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      # GITHUB_TOKEN may not merge changes to workflow files, so GitHub Actions
-      # updates are merged by hand.
-      - name: Enable auto-merge for Dependabot PRs
-        if: ${{ !startsWith(github.head_ref, 'dependabot/github_actions/') }}
-        run: |
-          gh pr merge --auto --squash \
-            "${{ github.event.pull_request.number }}" \
-            --delete-branch
+      - name: Check results and merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          GATES=("🧪 Unit Tests (Python)" "🔬 E2E Tests (API + Docker)" "✅ Docker Build & Security Scan")
 
-      - name: Comment on PR
-        if: ${{ !startsWith(github.head_ref, 'dependabot/github_actions/') }}
-        uses: actions/github-script@v9
-        with:
-          script: |
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: '✅ Security update verified and approved!\n\n- ✓ Tests passed\n- ✓ Docker image builds successfully\n- ✓ Auto-merging...\n\nNew image will be published to Docker Hub after merge.'
-            })
+          PR=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number,headRefOid,title \
+            --jq ".[] | select(.headRefOid == \"$SHA\")")
+          if [ -z "$PR" ]; then
+            echo "No open PR with head $SHA on $BRANCH (outdated run or already merged)"
+            exit 0
+          fi
+          NUMBER=$(echo "$PR" | jq -r .number)
+          TITLE=$(echo "$PR" | jq -r .title)
+          echo "PR #$NUMBER: $TITLE"
 
-  # No publish job here: it ran in the PR context 10 s after enabling auto-merge (before the merge), and
-  # Dependabot PRs get no Docker Hub secrets, so it failed on every update. Publishing happens after the
-  # merge via the push to master in docker-build-push.yml.
+          # Latest run of each gate workflow for this head commit
+          RUNS=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
+            --jq '[.workflow_runs[] | {name, status, conclusion, run_number}]')
+          missing=0; failed=()
+          for g in "${GATES[@]}"; do
+            r=$(echo "$RUNS" | jq -c --arg g "$g" '[.[] | select(.name == $g)] | max_by(.run_number) // empty')
+            if [ -z "$r" ] || [ "$(echo "$r" | jq -r .status)" != "completed" ]; then
+              echo "⏳ $g: not finished yet"; missing=1; continue
+            fi
+            c=$(echo "$r" | jq -r .conclusion)
+            echo "$g: $c"
+            [ "$c" = "success" ] || failed+=("$g ($c)")
+          done
+          if [ "$missing" -eq 1 ] && [ "${#failed[@]}" -eq 0 ]; then
+            echo "Waiting for the remaining workflows – the next one to finish starts this check again"
+            exit 0
+          fi
+
+          notify() {
+            local marker="<!-- dependabot-auto-merge:$SHA -->"
+            if gh api "repos/$REPO/issues/$NUMBER/comments" --paginate --jq '.[].body' | grep -qF "$marker"; then
+              echo "Already notified for $SHA"; return 0
+            fi
+            gh pr comment "$NUMBER" --repo "$REPO" --body "$marker
+          @$OWNER $1
+
+          ---
+          _Dependabot Auto-Merge_"
+          }
+
+          if [ "${#failed[@]}" -gt 0 ]; then
+            list=$(printf -- '- %s\n' "${failed[@]}")
+            notify "This update was **not merged** – checks failed:
+          $list
+          Please review: fix, close, or ignore the version in \`.github/dependabot.yml\`."
+            exit 0
+          fi
+
+          if [[ "$BRANCH" == dependabot/github_actions/* ]]; then
+            notify "All checks are green. GitHub Actions updates change workflow files, which the workflow token may not merge – **please merge by hand**."
+            exit 0
+          fi
+
+          echo "All gates green – merging #$NUMBER"
+          if ! gh pr merge "$NUMBER" --repo "$REPO" --squash --delete-branch --match-head-commit "$SHA"; then
+            notify "All checks are green, but the merge failed (conflict or branch out of date). Dependabot usually rebases by itself; otherwise please merge by hand."
+            exit 0
+          fi
+
+          # Publish the image (a merge with GITHUB_TOKEN does not trigger the push workflow)
+          gh workflow run docker-build-push.yml --repo "$REPO" --ref master
+          echo "Merged #$NUMBER and started docker-build-push.yml"
