@@ -7,10 +7,10 @@ on:
       - master
     tags:
       - 'v*'
-  pull_request:
-    branches:
-      - main
-      - master
+  # Started by the Dependabot auto-merge after a merge (a merge with GITHUB_TOKEN triggers no push event)
+  workflow_dispatch:
+  # No pull_request trigger: PR builds are covered by "Docker Build & Security Scan" (docker-test.yml).
+  # On Dependabot PRs this workflow always failed (no Docker Hub secrets -> empty image name) and cost minutes.
 
 jobs:
   build-and-push:

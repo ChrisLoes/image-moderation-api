@@ -9,9 +9,9 @@ on:
     branches:
       - main
       - master
-  schedule:
-    # Run daily at 2 AM UTC
-    - cron: '0 2 * * *'
+  # No schedule: all dependencies are pinned, Dependabot PRs and pushes run these tests anyway.
+  # For a run without a change: Actions → "E2E Tests" → Run workflow.
+  workflow_dispatch:
 
 jobs:
   e2e-tests:

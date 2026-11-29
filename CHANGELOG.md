@@ -2,6 +2,30 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Dependabot auto-merge rebuilt: merges as soon as Unit Tests, E2E Tests and Docker Build &
+  Security Scan are green for the PR's head, then starts the Docker image publish. If a
+  check fails (or for GitHub Actions updates, which need a manual merge) it comments on the
+  PR and mentions the owner. Before, `gh pr merge --auto` failed whenever a PR was not
+  mergeable at once (repository does not allow auto-merge), so green updates stayed open
+  silently, and E2E was not part of the gate.
+- CI cost reduction: the E2E tests no longer run on a schedule (all dependencies are pinned;
+  PRs and pushes run them). Start by hand via "Run workflow" if needed.
+- "Build & Push Docker Image" no longer runs on pull requests (PR builds are covered by
+  "Docker Build & Security Scan"); it failed on every Dependabot PR because Dependabot gets
+  no Docker Hub secrets.
+
+- Dependabot groups updates: one PR for all Python packages, one for the Docker base image,
+  one for GitHub Actions (each updated by Dependabot as a whole). Removed `reviewers`
+  (it named an e-mail address instead of a GitHub user and had no effect).
+
+### Removed
+- The "Publish Updated Image" job in the Dependabot auto-merge workflow. It pushed an image
+  10 s after enabling auto-merge (before the merge) and failed on every update for lack of
+  secrets. The image is published after the merge by the push to master.
+
 ## [v1.1.0] - 2026-10-22
 
 ### Fixed

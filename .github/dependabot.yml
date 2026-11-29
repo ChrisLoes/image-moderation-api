@@ -8,13 +8,18 @@ updates:
       day: "monday"
       time: "03:00"
     open-pull-requests-limit: 5
-    reviewers:
-      - "steffen.loeslein@googlemail.com"
     allow:
       - dependency-type: "all"
     commit-message:
       prefix: "chore(deps):"
       include: "scope"
+    # One PR for all Python updates per week, updated by Dependabot as a whole (PO 29.11.2026).
+    # Merged automatically when Unit Tests, E2E and Docker Build are green, otherwise the owner gets a
+    # comment (auto-merge-security-updates.yml). One breaking package blocks the group: ignore that
+    # version below (ignore:) or fix it, then the rest goes through.
+    groups:
+      python:
+        patterns: ["*"]
 
   # Docker base image updates
   - package-ecosystem: "docker"
@@ -24,11 +29,12 @@ updates:
       day: "monday"
       time: "04:00"
     open-pull-requests-limit: 3
-    reviewers:
-      - "steffen.loeslein@googlemail.com"
     commit-message:
       prefix: "chore(docker):"
       include: "scope"
+    groups:
+      docker:
+        patterns: ["*"]
 
   # GitHub Actions updates
   - package-ecosystem: "github-actions"
@@ -38,8 +44,10 @@ updates:
       day: "tuesday"
       time: "03:00"
     open-pull-requests-limit: 2
-    reviewers:
-      - "steffen.loeslein@googlemail.com"
     commit-message:
       prefix: "chore(ci):"
       include: "scope"
+    # Own PR: changes workflow files, which the workflow token may not merge -> merged by hand
+    groups:
+      github-actions:
+        patterns: ["*"]
