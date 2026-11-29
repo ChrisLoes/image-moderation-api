@@ -7,10 +7,8 @@ on:
       - master
     tags:
       - 'v*'
-  pull_request:
-    branches:
-      - main
-      - master
+  # No pull_request trigger: PR builds are covered by "Docker Build & Security Scan" (docker-test.yml).
+  # On Dependabot PRs this workflow always failed (no Docker Hub secrets -> empty image name) and cost minutes.
 
 jobs:
   build-and-push:

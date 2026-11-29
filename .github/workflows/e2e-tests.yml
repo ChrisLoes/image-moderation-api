@@ -10,8 +10,9 @@ on:
       - main
       - master
   schedule:
-    # Run daily at 2 AM UTC
-    - cron: '0 2 * * *'
+    # Weekly (Monday 2 AM UTC) instead of daily: the code rarely changes between runs; push and PR
+    # runs cover changes, the weekly run catches drift in dependencies and base images.
+    - cron: '0 2 * * 1'
 
 jobs:
   e2e-tests:

@@ -82,48 +82,6 @@ jobs:
               body: '✅ Security update verified and approved!\n\n- ✓ Tests passed\n- ✓ Docker image builds successfully\n- ✓ Auto-merging...\n\nNew image will be published to Docker Hub after merge.'
             })
 
-  publish:
-    name: Publish Updated Image
-    needs: auto-merge
-    runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]' && !startsWith(github.head_ref, 'dependabot/github_actions/')
-
-    steps:
-      - name: Wait for merge
-        run: sleep 10
-
-      - name: Checkout merged code
-        uses: actions/checkout@v7
-        with:
-          ref: master
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: true
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api:security-update-${{ github.run_number }}
-          cache-from: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api:buildcache
-          cache-to: type=registry,ref=${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api:buildcache,mode=max
-
-      - name: Comment success
-        uses: actions/github-script@v9
-        with:
-          script: |
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: '🚀 Security update published!\n\n- Merged to master\n- New Docker image built and pushed to Docker Hub\n- Ready for deployment'
-            })
+  # No publish job here: it ran in the PR context 10 s after enabling auto-merge (before the merge), and
+  # Dependabot PRs get no Docker Hub secrets, so it failed on every update. Publishing happens after the
+  # merge via the push to master in docker-build-push.yml.

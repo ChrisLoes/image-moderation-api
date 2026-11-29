@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- CI cost reduction: the scheduled E2E run is weekly (Monday 2 AM UTC) instead of daily.
+- "Build & Push Docker Image" no longer runs on pull requests (PR builds are covered by
+  "Docker Build & Security Scan"); it failed on every Dependabot PR because Dependabot gets
+  no Docker Hub secrets.
+
+### Removed
+- The "Publish Updated Image" job in the Dependabot auto-merge workflow. It pushed an image
+  10 s after enabling auto-merge (before the merge) and failed on every update for lack of
+  secrets. The image is published after the merge by the push to master.
+
 ## [v1.1.0] - 2026-10-22
 
 ### Fixed
