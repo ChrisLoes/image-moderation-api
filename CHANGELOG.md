@@ -17,6 +17,10 @@ All notable changes to this project will be documented in this file.
   "Docker Build & Security Scan"); it failed on every Dependabot PR because Dependabot gets
   no Docker Hub secrets.
 
+- Dependabot groups updates: one PR for all Python packages, one for the Docker base image,
+  one for GitHub Actions (each updated by Dependabot as a whole). Removed `reviewers`
+  (it named an e-mail address instead of a GitHub user and had no effect).
+
 ### Removed
 - The "Publish Updated Image" job in the Dependabot auto-merge workflow. It pushed an image
   10 s after enabling auto-merge (before the merge) and failed on every update for lack of
