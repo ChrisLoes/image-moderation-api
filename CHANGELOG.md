@@ -5,6 +5,8 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Docker base image stays on Python 3.14: onnxruntime has no wheels for Python 3.15 yet
+  (Dependabot ignores python >= 3.15 until it has; PR #90 closed).
 - Dependabot auto-merge rebuilt: merges as soon as Unit Tests, E2E Tests and Docker Build &
   Security Scan are green for the PR's head, then starts the Docker image publish. If a
   check fails (or for GitHub Actions updates, which need a manual merge) it comments on the
