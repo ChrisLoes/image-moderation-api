@@ -10,7 +10,7 @@ numpy==2.5.5
 mediapipe==1.2.3
 opencv-python==5.1.0.95
 onnxruntime==1.32.0
-httpx==0.28.1
+httpx==0.29.0
 requests==2.34.2
 pytest==9.2.0
 pytest-cov==7.1.0
