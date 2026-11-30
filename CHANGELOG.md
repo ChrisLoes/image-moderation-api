@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Changed
+- Security updates are published as new patch versions (e.g. 1.1.1), so update watchers that compare
+  version tags (WUD) see them. Before, they only updated `latest`/`master` and the image stayed at
+  `1.1.0` until a manual release. After the Dependabot auto-merge the Release workflow runs with
+  `bump = patch` (raises the version, writes the changelog, commits to master).
+- New weekly "Base Image Check": rebuilds and releases a patch version when the base image
+  `python:3.14-slim` got a new digest (Debian security fixes, which Dependabot does not see).
+- The Release workflow pulls the base image fresh, records its digest as image label and only pushes
+  an image that answers on `/health`.
 - Docker base image stays on Python 3.14: onnxruntime has no wheels for Python 3.15 yet
   (Dependabot ignores python >= 3.15 until it has; PR #90 closed).
 - Dependabot auto-merge rebuilt: merges as soon as Unit Tests, E2E Tests and Docker Build &
