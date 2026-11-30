@@ -291,7 +291,7 @@ docker run -d \
 
 **Available Tags:**
 - `latest` - Latest stable version
-- `v1.0` - Specific version tags
+- `1.1.1`, `1.1` - Version tags (a new patch version for every security update, see "Automatic Security Releases")
 
 ### Option 2: Using Docker Compose
 
@@ -379,6 +379,19 @@ docker-compose up -d
 1. Set `__version__` in `app/__init__.py` and add a section `## [vX.Y.Z] - date` to `CHANGELOG.md` (via PR)
 2. After the merge: GitHub → Actions → **🚀 Release** → Run workflow
 3. The workflow pushes the Docker image as `X.Y.Z`, `X.Y` and `latest` and creates tag and release
+
+### Automatic Security Releases
+Update watchers like WUD compare version tags, so every security update gets its own patch version
+(`1.1.0` → `1.1.1`), without anyone starting it:
+- **Dependencies:** after the Dependabot auto-merge (all tests green), the Release workflow runs with
+  `bump = patch`. It raises `__version__`, moves `## [Unreleased]` in `CHANGELOG.md` into the new
+  version (plus a line under `### Security`), commits this to master and publishes the image.
+- **Base image:** Debian security fixes in `python:3.x-slim` come as a new digest of the same tag,
+  which Dependabot does not see. **🔄 Base Image Check** compares weekly (Tuesday) the digest the
+  latest release was built on (image label `org.opencontainers.image.base.digest`) with the current
+  one and starts a patch release if it changed.
+
+The Release workflow only pushes an image that answers on `/health`.
 
 ### Pushing Your Own Image
 

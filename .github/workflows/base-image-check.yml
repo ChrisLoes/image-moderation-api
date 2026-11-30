@@ -1,0 +1,60 @@
+name: 🔄 Base Image Check
+
+# Security fixes in the Docker base image (Debian packages in python:3.x-slim) arrive as a new
+# digest of the same tag – Dependabot does not see them, because the tag stays the same.
+# Once a week this compares the base image digest recorded in the latest release image
+# (label org.opencontainers.image.base.digest, set by release.yml) with the current one.
+# If it changed (or the release has no label yet), it starts a patch release, so the image is
+# rebuilt on the new base and WUD sees a new version.
+#
+# Cost: one short job per week (no build when nothing changed).
+
+on:
+  schedule:
+    # Tuesday 05:17 UTC – after Dependabot (Monday) and its auto-merge are through
+    - cron: "17 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v7
+        with:
+          ref: master
+
+      - name: Compare base image digests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api
+        run: |
+          set -euo pipefail
+          base=$(awk 'toupper($1) == "FROM" { print $2; exit }' Dockerfile)
+          current=$(docker buildx imagetools inspect "$base" --format '{{json .Manifest}}' | jq -r .digest)
+          tag=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          released=$(docker buildx imagetools inspect "$IMAGE:${tag#v}" --format '{{json .Image}}' \
+            | jq -r '(if has("config") then . else (.["linux/amd64"] // first(.[])) end)
+                     | .config.Labels["org.opencontainers.image.base.digest"] // empty')
+
+          echo "Base image $base: $current"
+          echo "Release $tag built on: ${released:-unknown (no label)}"
+          {
+            echo "## Base image check"
+            echo "- Base image \`$base\`: \`$current\`"
+            echo "- Release $tag built on: \`${released:-unknown}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$current" = "$released" ]; then
+            echo "✅ Up to date – nothing to do" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh workflow run release.yml --repo "$REPO" --ref master \
+            -f bump=patch -f reason="Docker base image $base refreshed (security updates of the base system)"
+          echo "🔄 Base image changed – started a patch release" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -12,8 +12,8 @@ name: 🔐 Dependabot Auto-Merge
 # and the E2E tests were never part of the gate.
 #
 # GitHub Actions updates are not merged here: GITHUB_TOKEN may not change workflow files.
-# A merge with GITHUB_TOKEN does not trigger the push workflow, so the Docker image is
-# published by starting docker-build-push.yml explicitly (workflow_dispatch is allowed).
+# A merge with GITHUB_TOKEN does not trigger the push workflow, so the update is published by
+# starting release.yml as a patch release (new version tag for WUD; workflow_dispatch is allowed).
 
 on:
   workflow_run:
@@ -110,6 +110,8 @@ jobs:
             exit 0
           fi
 
-          # Publish the image (a merge with GITHUB_TOKEN does not trigger the push workflow)
-          gh workflow run docker-build-push.yml --repo "$REPO" --ref master
-          echo "Merged #$NUMBER and started docker-build-push.yml"
+          # Publish as a new patch version, so WUD (compares version tags) sees the update.
+          # A merge with GITHUB_TOKEN does not trigger the push workflow, so start it explicitly.
+          REASON="$(echo "$TITLE" | sed -E 's/^(chore\([^)]*\):)+ ?(\([^)]*\): )?//') (#$NUMBER)"
+          gh workflow run release.yml --repo "$REPO" --ref master -f bump=patch -f reason="$REASON"
+          echo "Merged #$NUMBER and started release.yml (patch): $REASON"

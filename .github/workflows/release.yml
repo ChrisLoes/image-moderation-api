@@ -1,27 +1,46 @@
 name: 🚀 Release
 
-# Creates a release from master: builds and pushes the Docker image as
-# <version> and <major>.<minor>, then creates the Git tag v<version> and a GitHub
+# Creates a release from master: builds the Docker image, checks that it starts, pushes it as
+# <version>, <major>.<minor> and latest, then creates the Git tag v<version> and a GitHub
 # release with the matching CHANGELOG.md section as notes.
 #
-# Start: Actions → "Release" → Run workflow (or via the API / workflow_dispatch).
-# The version comes from app/__init__.py (__version__) unless given explicitly;
-# CHANGELOG.md must contain a section "## [v<version>]".
+# Two modes:
+# - Manual (bump = none): the version comes from app/__init__.py (__version__) unless given
+#   explicitly; CHANGELOG.md must contain a section "## [v<version>]".
+# - Automatic patch release (bump = patch): raises the patch version (1.1.0 -> 1.1.1), moves the
+#   "## [Unreleased]" section of CHANGELOG.md into the new version, adds `reason` as a line under
+#   "### Security", and commits this to master before building. Started by the Dependabot
+#   auto-merge and by the weekly base image check, so WUD (which compares version tags) sees
+#   every security update as a new version.
 #
-# Note: a tag created with GITHUB_TOKEN does not trigger other workflows, so the
+# Note: a tag or commit created with GITHUB_TOKEN does not trigger other workflows, so the
 # image is built here and not by docker-build-push.yml.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version without "v" (empty = __version__ from app/__init__.py)
+        description: Version without "v" (empty = __version__ from app/__init__.py; ignored for bump = patch)
+        required: false
+        type: string
+      bump:
+        description: "patch = raise the patch version and write the changelog automatically"
+        required: false
+        type: choice
+        default: none
+        options:
+          - none
+          - patch
+      reason:
+        description: Changelog line for bump = patch (e.g. "Python dependencies updated (#104)")
         required: false
         type: string
 
 permissions:
   contents: write
 
+# No cancel-in-progress: a running release is never aborted. Note that GitHub keeps only one
+# pending run per group, so two releases requested while one runs collapse into the last one.
 concurrency:
   group: release
   cancel-in-progress: false
@@ -37,10 +56,52 @@ jobs:
           ref: master
           fetch-depth: 0
 
+      - name: Raise patch version and write changelog
+        if: inputs.bump == 'patch'
+        env:
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import datetime, os, re
+
+          init = open("app/__init__.py").read()
+          old = re.search(r'__version__ = "(\d+)\.(\d+)\.(\d+)"', init)
+          if not old:
+              raise SystemExit("::error::__version__ in app/__init__.py is not X.Y.Z")
+          major, minor, patch = (int(x) for x in old.groups())
+          new = f"{major}.{minor}.{patch + 1}"
+          open("app/__init__.py", "w").write(init.replace(old.group(0), f'__version__ = "{new}"'))
+
+          log = open("CHANGELOG.md").read()
+          head = "## [Unreleased]"
+          if head not in log:
+              raise SystemExit("::error::CHANGELOG.md has no section '## [Unreleased]'")
+          start = log.index(head) + len(head)
+          nxt = log.find("\n## [", start)
+          end = nxt + 1 if nxt != -1 else len(log)
+          unreleased = log[start:end].strip()
+
+          reason = " ".join(os.environ.get("REASON", "").split()) or "Dependencies and base image updated"
+          body = (unreleased + "\n\n" if unreleased else "") + f"### Security\n- {reason}"
+          today = datetime.date.today().isoformat()
+          section = f"{head}\n\n## [v{new}] - {today}\n\n{body}\n\n"
+          open("CHANGELOG.md", "w").write(log[: log.index(head)] + section + log[end:])
+
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              env.write(f"BUMPED_VERSION={new}\n")
+          print(f"Version {old.group(1)}.{old.group(2)}.{old.group(3)} -> {new}")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release v$BUMPED_VERSION"
+          # Fails if master moved in the meantime – then start the release again
+          git push origin HEAD:master
+
       - name: Determine version
         id: version
         env:
-          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION: ${{ inputs.bump == 'patch' && '' || inputs.version }}
         run: |
           code_version=$(python3 -c "import re; print(re.search(r'__version__ = \"([^\"]+)\"', open('app/__init__.py').read()).group(1))")
           version="${INPUT_VERSION:-$code_version}"
@@ -74,6 +135,17 @@ jobs:
           } >> release-notes.md
           cat release-notes.md
 
+      # Recorded as image labels: the weekly base image check compares it with the current
+      # digest of the base image and releases a new patch version when it changed.
+      - name: Resolve base image digest
+        id: base
+        run: |
+          base=$(awk 'toupper($1) == "FROM" { print $2; exit }' Dockerfile)
+          digest=$(docker buildx imagetools inspect "$base" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "Base image: $base@$digest"
+          echo "name=docker.io/library/$base" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
@@ -83,15 +155,39 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push Docker image
+      - name: Build Docker image
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
+          pull: true
+          load: true
           tags: |
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api:${{ steps.version.outputs.version }}
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api:${{ steps.version.outputs.minor }}
             docker.io/${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api:latest
+          labels: |
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.base.name=${{ steps.base.outputs.name }}
+            org.opencontainers.image.base.digest=${{ steps.base.outputs.digest }}
+
+      # An automatic release has no human looking at it: it is only pushed if it starts
+      - name: Check that the image starts
+        env:
+          IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api:${{ steps.version.outputs.version }}
+        run: |
+          docker run -d --name release-check -p 8000:8000 -e API_KEYS=test-key "$IMAGE"
+          for i in $(seq 1 30); do
+            if curl -fs http://localhost:8000/health > /dev/null; then
+              echo "✅ /health answers"; docker rm -f release-check > /dev/null; exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Container does not answer on /health"
+          docker logs release-check
+          exit 1
+
+      - name: Push Docker image
+        run: docker push --all-tags docker.io/${{ secrets.DOCKERHUB_USERNAME }}/image-moderation-api
 
       # Only after the image is published, so a release always has its image
       - name: Create tag and GitHub release
